@@ -112,6 +112,28 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
   // then connects a source or loads sample data before it opens.
   const [fresh, setFresh] = useState<State | null>(null);
   const [connectJob, setConnectJob] = useState<JobKey | null>(null);
+  const [tryText, setTryText] = useState("");
+  const [tryError, setTryError] = useState("");
+  async function startTry() {
+    const text = tryText.trim();
+    if (!text || busy) return;
+    working(true);
+    setTryError("");
+    fail("");
+    try {
+      const s = await api<State>("/api/try", { prompt: text });
+      try {
+        sessionStorage.setItem("untl-try-prompt", text);
+      } catch {
+        /* private mode: the workspace still opens, the prompt box is empty */
+      }
+      track("try_started");
+      onReady(s);
+    } catch (e) {
+      setTryError((e as Error).message || "Could not start the preview. Try again.");
+      working(false);
+    }
+  }
   return (
     <main className="account">
       <section className="access">
@@ -187,6 +209,51 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             </>
           ) : (
             <>
+              {!signing && (
+                <div className="try-box">
+                  <h1>What do you want to build?</h1>
+                  <p>
+                    Describe an app and see it built before you sign up. Create
+                    a free account to keep it and publish it.
+                  </p>
+                  <textarea
+                    className="try-input"
+                    aria-label="Describe the app you want to build"
+                    placeholder="An approval tracker for our sales team, with a chart of open requests…"
+                    maxLength={4000}
+                    rows={3}
+                    value={tryText}
+                    onChange={(e) => {
+                      setTryText(e.target.value);
+                      setTryError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        void startTry();
+                      }
+                    }}
+                  />
+                  {tryError && <p role="alert">{tryError}</p>}
+                  <button
+                    type="button"
+                    className="u-primary"
+                    disabled={busy || !tryText.trim()}
+                    onClick={() => void startTry()}
+                  >
+                    <span aria-live="polite">
+                      {busy ? "Starting a preview…" : "Build it free"}
+                    </span>
+                    <ArrowRight size={17} aria-hidden />
+                  </button>
+                  <p className="try-fine">
+                    No account needed. A preview workspace lasts 24 hours.
+                  </p>
+                  <div className="try-or" aria-hidden="true">
+                    <span>or create your workspace</span>
+                  </div>
+                </div>
+              )}
               <h1>{signing ? "Welcome back" : "Create your workspace"}</h1>
               <p>
                 {signing
@@ -231,7 +298,10 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             </>
           )}
           {error && <p role="alert">{error}</p>}
-          <button className="u-primary" disabled={busy}>
+          <button
+            className={isDemo || signing ? "u-primary" : "studio-tool"}
+            disabled={busy}
+          >
             <span aria-live="polite">
               {busy
                 ? isDemo

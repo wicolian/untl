@@ -316,6 +316,36 @@ pub fn inject(html: &[u8], brand: &Value) -> Vec<u8> {
     }
 }
 
+/// Paid plans remove the "Made with Untl" footer on end-user pages. Pilot
+/// (the free plan) and a server without billing keep it.
+pub fn made_with_for(plan: Option<&str>) -> bool {
+    !matches!(
+        plan.map(|p| p.trim().to_ascii_lowercase()).as_deref(),
+        Some("design" | "team" | "enterprise")
+    )
+}
+
+/// The workspace plan the operator passed to this request. Local and
+/// self-hosted servers have no plan here, so they keep the footer.
+pub fn made_with() -> bool {
+    made_with_for(std::env::var("UNTL_PLAN").ok().as_deref())
+}
+
+/// Add the footer flag to a page before `</head>`. The page shows the link
+/// when the content is "1" and hides it when "0".
+pub fn inject_made_with(html: &[u8], show: bool) -> Vec<u8> {
+    let page = String::from_utf8_lossy(html);
+    let meta = format!(
+        "<meta name=\"untl-made-with\" content=\"{}\">",
+        if show { "1" } else { "0" }
+    );
+    if page.contains("</head>") {
+        page.replacen("</head>", &(meta + "</head>"), 1).into_bytes()
+    } else {
+        html.to_vec()
+    }
+}
+
 fn view(brand: Option<Value>) -> Value {
     match brand {
         Some(b) => {
@@ -420,6 +450,23 @@ mod tests {
             "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         );
         assert!(parse(&input).is_ok());
+    }
+
+    #[test]
+    fn free_pages_keep_the_made_with_flag_and_paid_plans_drop_it() {
+        assert!(made_with_for(None));
+        assert!(made_with_for(Some("free")));
+        assert!(!made_with_for(Some("design")));
+        assert!(!made_with_for(Some("Team")));
+        assert!(!made_with_for(Some("enterprise")));
+        let page = b"<html><head></head><body></body></html>";
+        let shown = String::from_utf8(inject_made_with(page, true)).unwrap();
+        assert!(shown.contains("<meta name=\"untl-made-with\" content=\"1\">"), "{shown}");
+        let hidden = String::from_utf8(inject_made_with(page, false)).unwrap();
+        assert!(hidden.contains("<meta name=\"untl-made-with\" content=\"0\">"), "{hidden}");
+        // A page without a head is left untouched.
+        let bare = b"<p>plain</p>";
+        assert_eq!(inject_made_with(bare, true), bare.to_vec());
     }
 
     #[test]

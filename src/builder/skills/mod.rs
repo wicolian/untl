@@ -9,13 +9,41 @@ pub struct Skill {
     pub id: &'static str,
     pub title: &'static str,
     pub body: &'static str,
+    /// A short version for template-shaped prompts, where the starter already
+    /// carries the structure and only the anti-slop and data rules need saying.
+    pub digest: &'static str,
 }
 
-const DESIGN: Skill = Skill { id: "design", title: "Visual craft for business apps", body: include_str!("design.md") };
-const UX: Skill = Skill { id: "ux", title: "UX checks", body: include_str!("ux.md") };
-const ANTI_SLOP: Skill = Skill { id: "anti-slop", title: "AI-UI tells to avoid", body: include_str!("anti-slop.md") };
-const DATA_APPS: Skill = Skill { id: "data-apps", title: "Data apps on Untl", body: include_str!("data-apps.md") };
-const SECURITY: Skill = Skill { id: "security", title: "Security rules for apps", body: include_str!("security.md") };
+const DESIGN: Skill = Skill {
+    id: "design",
+    title: "Visual craft for business apps",
+    body: include_str!("design.md"),
+    digest: "Use theme tokens and 1px borders, text-2xl at most, tight spacing on a 4px grid, designed loading, empty, error and ready states, and a single column at 390px.",
+};
+const UX: Skill = Skill {
+    id: "ux",
+    title: "UX checks",
+    body: include_str!("ux.md"),
+    digest: "One primary action per screen, familiar patterns (table or rows, Sheet or Dialog), plain verb buttons, and an empty state that offers the one action that fills it.",
+};
+const ANTI_SLOP: Skill = Skill {
+    id: "anti-slop",
+    title: "AI-UI tells to avoid",
+    body: include_str!("anti-slop.md"),
+    digest: "No gradient text or backgrounds, glassmorphism, heavy shadows on cards, rounded-3xl, side-stripe callouts, hero-size numbers, emoji or sparkle icons, or decorative marketing copy. No fake or filler rows. No dead controls: every button, filter and search does what its words say. Use the kit's components, never raw HTML tables or unstyled buttons.",
+};
+const DATA_APPS: Skill = Skill {
+    id: "data-apps",
+    title: "Data apps on Untl",
+    body: include_str!("data-apps.md"),
+    digest: "Bound map objects are the source of truth: read them at runtime with dataset(\"Name\"), use only the listed fields, compute every total and list from the rows, and never copy sample values into code. Writes go through named actions or server functions with a plain label a person reads, never raw row edits from the page; call(), await, disable while saving, show the error, refresh after success. Keep the bound key in each record. Show the app's end condition in one calm line.",
+};
+const SECURITY: Skill = Skill {
+    id: "security",
+    title: "Security rules for apps",
+    body: include_str!("security.md"),
+    digest: "No secrets or keys in the page, no network or browser storage, no HTML from data, roles and row rules checked on the server, and one calm sentence plus a Connect card instead of a dead button.",
+};
 
 /// The intelligence layer (skills block, design lint, self-review, intent
 /// step) is on unless `UNTL_BUILDER_SKILLS=off`. The switch exists so the eval
@@ -36,12 +64,14 @@ pub fn tokens(text: &str) -> usize {
 /// Words that mean the app reads or writes business data, or saves what
 /// people enter (a check-in, a sign-up, a request), which needs tables and
 /// actions as much as a dashboard does.
-const DATA_WORDS: [&str; 46] = [
+const DATA_WORDS: [&str; 62] = [
     "table", "tables", "record", "records", "action", "actions", "row", "rows", "rule", "rules",
     "stock", "inventory", "booking", "bookings", "crm", "pipeline", "approve", "approval", "order",
     "orders", "ticket", "tickets", "dashboard", "dashboards", "chart", "charts", "report", "reports",
     "check", "checkin", "signup", "register", "registration", "rsvp", "attendee", "attendees",
     "request", "requests", "tracker", "track", "log", "queue", "triage", "book", "submit", "form",
+    "poll", "polls", "vote", "votes", "voting", "survey", "surveys", "quiz", "quizzes", "feedback",
+    "comment", "comments", "note", "notes", "post", "posts",
 ];
 
 /// Skills for one request, most important first. Design, UX and anti-slop
@@ -49,9 +79,15 @@ const DATA_WORDS: [&str; 46] = [
 /// Security is last for internal tools, so the budget drops it before a craft
 /// rule; for an app outside people open (prospect, partner, public) it moves
 /// up to right after design, so it is the last thing the budget would drop.
-pub fn pick(prompt: &str, metadata: &Value, intent: Option<&Intent>) -> Vec<&'static Skill> {
+/// A template-shaped request (a starter is already in the project) gets only
+/// the anti-slop and data-apps digests: the starter carries the layout and
+/// craft rules, so the full block only adds tokens on every call.
+pub fn pick(prompt: &str, metadata: &Value, intent: Option<&Intent>, template: bool) -> Vec<&'static Skill> {
     if !enabled() {
         return Vec::new();
+    }
+    if template {
+        return vec![&ANTI_SLOP, &DATA_APPS];
     }
     let outside = intent.is_some_and(|i| i.audience != super::intent::Audience::Internal);
     let mut out = vec![&DESIGN];
@@ -78,14 +114,21 @@ pub fn pick(prompt: &str, metadata: &Value, intent: Option<&Intent>) -> Vec<&'st
 
 /// The skills block for the builder prompt. Skills that would push the block
 /// over `BUDGET_TOKENS` are left out; the block never exceeds the budget.
-pub fn render(picked: &[&'static Skill]) -> String {
+/// With `template`, the short digests are sent and the model is told to keep
+/// the starter's structure instead of rewriting working starter files.
+pub fn render(picked: &[&'static Skill], template: bool) -> String {
     if picked.is_empty() {
         return String::new();
     }
-    let head = "SKILLS FOR THIS REQUEST (follow all of them)\n";
+    let head = if template {
+        "SKILLS FOR THIS REQUEST (follow all of them)\nKEEP THE STARTER: its files already work. Keep its structure and edit only what the request needs with edit_file; do not rewrite working starter files.\n"
+    } else {
+        "SKILLS FOR THIS REQUEST (follow all of them)\n"
+    };
     let mut out = head.to_owned();
     for skill in picked {
-        let block = format!("### {}\n{}\n", skill.title, skill.body.trim_end());
+        let body = if template { skill.digest } else { skill.body.trim_end() };
+        let block = format!("### {}\n{body}\n", skill.title);
         if tokens(&out) + tokens(&block) > BUDGET_TOKENS {
             continue;
         }
@@ -213,21 +256,37 @@ mod tests {
             ("Build a usage dashboard", meta.clone(), None),
             ("Review open deals", meta, Some(&intent)),
         ] {
-            let picked = pick(prompt, &meta, intent);
-            let text = render(&picked);
+            let picked = pick(prompt, &meta, intent, false);
+            let text = render(&picked, false);
             assert!(tokens(&text) <= BUDGET_TOKENS, "{prompt}: {} tokens", tokens(&text));
             assert!(text.contains("### UX checks"), "{prompt} lost the core skills");
         }
     }
 
     #[test]
-    fn data_apps_joins_for_data_requests_and_not_for_a_poll() {
-        let poll = pick("Make a lunch poll for the team", &json!({}), None);
-        assert!(poll.iter().all(|s| s.id != "data-apps"));
-        let data = pick("A usage dashboard", &json!({}), None);
+    fn data_apps_joins_for_data_requests_and_polls() {
+        // A lunch poll saves votes as entries, so it needs the data skill too.
+        // This test pinned the old gap (a poll got no data-apps); updated on
+        // perf/skills-trim with the fix named in the brief (MEASURE.md).
+        let poll = pick("Make a lunch poll for the team", &json!({}), None, false);
+        assert!(poll.iter().any(|s| s.id == "data-apps"));
+        let data = pick("A usage dashboard", &json!({}), None, false);
         assert!(data.iter().any(|s| s.id == "data-apps"));
-        let bound = pick("Make a page", &json!({"datasets": [{"name": "Deals"}]}), None);
+        let bound = pick("Make a page", &json!({"datasets": [{"name": "Deals"}]}), None, false);
         assert!(bound.iter().any(|s| s.id == "data-apps"));
+    }
+
+    #[test]
+    fn a_template_prompt_gets_only_the_anti_slop_and_data_digests() {
+        let picked = pick("Usage dashboard", &json!({}), None, true);
+        let ids: Vec<&str> = picked.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec!["anti-slop", "data-apps"]);
+        let text = render(&picked, true);
+        assert!(text.contains("KEEP THE STARTER"));
+        assert!(text.contains("### AI-UI tells to avoid") && text.contains("### Data apps on Untl"));
+        // The digest is far shorter than the full block, so the skills prefix stays small.
+        let full = render(&pick("Usage dashboard", &json!({}), None, false), false);
+        assert!(tokens(&text) < tokens(&full) / 2, "{} vs {}", tokens(&text), tokens(&full));
     }
 
     #[test]
@@ -274,7 +333,7 @@ mod tests {
 
     #[test]
     fn an_app_that_saves_entries_gets_the_data_skill_and_outside_apps_keep_security_first() {
-        let checkin = pick("An event check-in app for our customer summit", &json!({}), None);
+        let checkin = pick("An event check-in app for our customer summit", &json!({}), None, false);
         assert!(checkin.iter().any(|s| s.id == "data-apps"));
         let public = Intent {
             who: "Summit guests".into(),
@@ -284,7 +343,7 @@ mod tests {
             end: String::new(),
             questions: vec![],
         };
-        let picked = pick("Registration page", &json!({}), Some(&public));
+        let picked = pick("Registration page", &json!({}), Some(&public), false);
         let at = |id: &str| picked.iter().position(|s| s.id == id).unwrap();
         assert!(at("security") < at("ux"), "an outside app ranks security above the craft notes");
     }

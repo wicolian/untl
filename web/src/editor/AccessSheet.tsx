@@ -7,6 +7,7 @@ import { api } from "../api";
 import { copyText } from "../clipboard";
 import { optional } from "../optional";
 import { UntilLine } from "../UntilLine";
+import { KeepRunningPrompt } from "../keepRunning";
 import { parseLocalInput } from "../time";
 import { track } from "../analytics";
 import type { SitePlan } from "../CustomDomain";
@@ -896,6 +897,9 @@ function Until({
   return (
     <div className="as-until">
       <UntilLine size="wide" createdAt={app.createdAt} deadline={app.deadline} closedAt={app.closedAt} />
+      {onSaveEnds && (
+        <KeepRunningPrompt app={app} variant="popover" onExtend={(next) => onSaveEnds(next)} />
+      )}
       {app.end && app.end.kind !== "date" && (
         <p className="as-note">
           {app.end.kind === "deal"

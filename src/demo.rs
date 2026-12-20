@@ -19,7 +19,7 @@ use axum::{
     http::{HeaderMap, header},
     routing::post,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 /// The author of the seeded app versions. The map reads it to label the
@@ -475,7 +475,241 @@ const USAGE_ROWS: &[(&str, &str, &str, i64, i64, &str)] = &[
 ];
 
 pub fn routes() -> Router<Database> {
-    Router::new().route("/api/demo/story", post(story))
+    Router::new()
+        .route("/api/demo/story", post(story))
+        .route("/api/try", post(try_start))
+}
+
+/// Tables for the anonymous sandbox a visitor builds in before signing up.
+pub fn init(conn: &Connection) -> Outcome<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS anonymous_workspaces(
+            owner INTEGER PRIMARY KEY REFERENCES owners(id), created INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS try_rate(
+            bucket TEXT NOT NULL, window INTEGER NOT NULL, n INTEGER NOT NULL,
+            PRIMARY KEY(bucket, window));",
+    )?;
+    Ok(())
+}
+
+/// Mark a workspace as the short-lived anonymous sandbox. It can build drafts
+/// and plans, never publish, and never connect an outside source.
+pub fn mark_anonymous(conn: &Connection, owner: i64, now: i64) -> Outcome<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO anonymous_workspaces(owner,created) VALUES(?1,?2)",
+        params![owner, now],
+    )?;
+    Ok(())
+}
+
+pub fn is_anonymous(conn: &Connection, owner: i64) -> Outcome<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM anonymous_workspaces WHERE owner=?1)",
+        [owner],
+        |r| r.get(0),
+    )?)
+}
+
+/// True when the operator marked this invocation as an anonymous sandbox
+/// (used only while creating the sandbox workspace).
+pub fn anonymous_env() -> bool {
+    std::env::var("UNTL_SANDBOX").as_deref() == Ok("1")
+}
+
+/// Rate limits for the anonymous builder, per IP and for the whole server.
+pub const TRY_IP_LIMIT: i64 = 3;
+pub const TRY_IP_WINDOW_SECS: i64 = 3600;
+pub const TRY_GLOBAL_LIMIT: i64 = 60;
+pub const TRY_GLOBAL_WINDOW_SECS: i64 = 86400;
+pub const TRY_TTL_SECONDS: i64 = 86400;
+
+/// What an anonymous sandbox may not do: publish an app or connect an outside
+/// source. Returns the plain refusal, or None when the route is allowed.
+pub fn anonymous_blocked(method: &str, path: &str) -> Option<Error> {
+    let route = path.split('?').next().unwrap_or(path);
+    if (route == "/api/apps" || route.starts_with("/api/apps/")) && method != "GET" {
+        return Some(Error::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "Create a free account to publish this app.",
+            Some("ACCOUNT_REQUIRED"),
+        ));
+    }
+    const CONNECT: [&str; 22] = [
+        "/api/connections",
+        "/api/oauth",
+        "/api/slack",
+        "/api/github",
+        "/api/crm",
+        "/api/connect",
+        "/api/connected",
+        "/api/warehouses",
+        "/api/hands/",
+        "/api/inbound",
+        "/api/products",
+        "/api/agent",
+        "/api/members",
+        "/api/invites",
+        "/api/workspaces",
+        "/api/billing",
+        "/api/sso",
+        "/api/brand",
+        "/api/site",
+        "/api/referral",
+        "/api/market",
+        "/api/standins",
+    ];
+    if CONNECT.iter().any(|prefix| {
+        route == *prefix
+            || (prefix.ends_with('/') && route.starts_with(prefix))
+            || route.starts_with(&format!("{prefix}/"))
+    }) || (method != "GET" && !build_write(route))
+    {
+        return Some(Error::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "Create a free account to connect sources.",
+            Some("ACCOUNT_REQUIRED"),
+        ));
+    }
+    None
+}
+
+/// The only writes an anonymous sandbox may make: build and edit drafts, the
+/// AI helpers the builder calls, and signing in or out. Any other write
+/// (shared links, reminders, outside sources, agent jobs, GitHub) needs an
+/// account, so a new route stays closed until it is listed here. Keep in step
+/// with BUILD_WRITES in operator/sandbox.js.
+fn build_write(route: &str) -> bool {
+    let parts: Vec<&str> = route.trim_start_matches('/').split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["api", "try" | "signup" | "login" | "logout"]
+            | ["api", "projects"]
+            | ["api", "projects", _, "versions" | "restore" | "files"]
+            | ["api", "builds"]
+            | ["api", "builds", "ask" | "sample"]
+            | ["api", "builds", _, "cancel"]
+            | ["api", "builder", "intent" | "plan"]
+            | ["api", "templates", "starter" | "import"]
+            | ["api", "plan" | "guide" | "generate" | "datasets" | "skills"]
+            | ["api", "datasets" | "skills", _, "remove"]
+            | ["api", "steps" | "assist", "preview"]
+            | ["api", "map", "layout" | "rename"]
+            | ["api", "workspace", "job"]
+    ) && parts.iter().all(|p| !p.is_empty())
+}
+
+/// The guard check for an anonymous sandbox request: refused routes never
+/// reach a handler, even if a client calls them directly.
+pub async fn anonymous_gate(
+    db: &Database,
+    h: &HeaderMap,
+    method: &str,
+    path: &str,
+) -> Option<Error> {
+    if !path.starts_with("/api/") {
+        return None;
+    }
+    let headers = h.clone();
+    let (method, path) = (method.to_owned(), path.to_owned());
+    db.transact(move |conn, _| {
+        let Ok(a) = crate::members::access(conn, &headers) else {
+            return Ok(None);
+        };
+        if !is_anonymous(conn, a.workspace)? {
+            return Ok(None);
+        }
+        Ok(anonymous_blocked(&method, &path))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn try_take(conn: &Connection, bucket: &str, limit: i64, window_secs: i64, now: i64) -> Outcome<bool> {
+    let window = now / 1000 / window_secs;
+    let current: Option<i64> = conn
+        .query_row(
+            "SELECT n FROM try_rate WHERE bucket=?1 AND window=?2",
+            params![bucket, window],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if current.unwrap_or(0) >= limit {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO try_rate(bucket,window,n) VALUES(?1,?2,1)
+         ON CONFLICT(bucket,window) DO UPDATE SET n=n+1",
+        params![bucket, window],
+    )?;
+    Ok(true)
+}
+
+/// Start an anonymous, 24-hour sandbox workspace on a local or self-hosted
+/// server. The hosted operator starts the same kind of workspace through
+/// `/api/try` and reuses the demo scope machinery.
+async fn try_start(State(db): State<Database>, h: HeaderMap) -> Outcome<axum::response::Response> {
+    if std::env::var("UNTL_NEXUS_HOSTED").as_deref() == Ok("1") {
+        return Err(Error::missing());
+    }
+    let ip = h
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or_else(|| h.get("x-real-ip").and_then(|v| v.to_str().ok()))
+        .unwrap_or("local")
+        .to_owned();
+    let key = crate::model::token();
+    let digest = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(key.as_bytes()).to_vec()
+    };
+    let email = format!("try-{}@demo.invalid", crate::model::token());
+    let body = db
+        .transact(move |conn, now| {
+            let owners: i64 = conn.query_row("SELECT COUNT(*) FROM owners", [], |r| r.get(0))?;
+            // A preview never takes the first-account place: with sign-up set
+            // to "first", the server owner must still be able to sign up.
+            if !crate::api::signup_allowed(owners.max(1), &email) {
+                return Err(Error::new(
+                    axum::http::StatusCode::FORBIDDEN,
+                    "Sign-up is closed on this server. Ask the server owner to set UNTL_SIGNUP_DOMAINS or UNTL_SIGNUP=open.",
+                    Some("SIGNUP_CLOSED"),
+                ));
+            }
+            if !try_take(conn, &format!("ip:{ip}"), TRY_IP_LIMIT, TRY_IP_WINDOW_SECS, now)? {
+                return Err(Error::new(
+                    axum::http::StatusCode::TOO_MANY_REQUESTS,
+                    "You have reached the limit of free previews for now. Create an account to keep building.",
+                    Some("sandbox_rate_ip"),
+                ));
+            }
+            if !try_take(conn, "global", TRY_GLOBAL_LIMIT, TRY_GLOBAL_WINDOW_SECS, now)? {
+                return Err(Error::new(
+                    axum::http::StatusCode::TOO_MANY_REQUESTS,
+                    "Free previews are at capacity today. Create an account to keep building.",
+                    Some("sandbox_rate_global"),
+                ));
+            }
+            conn.execute(
+                "INSERT INTO owners(name,email,hash) VALUES('Guest',?1,'!guest')",
+                [&email],
+            )?;
+            let owner = conn.last_insert_rowid();
+            crate::store::start_workspace(conn, owner, now)?;
+            mark_anonymous(conn, owner, now)?;
+            conn.execute(
+                "INSERT INTO sessions(digest,owner,expires) VALUES(?1,?2,?3)",
+                params![digest, owner, now + TRY_TTL_SECONDS * 1000],
+            )?;
+            let mut state = crate::db::state(conn, owner)?;
+            state["sandbox"] = json!(true);
+            crate::members::personal(conn, owner, owner, state)
+        })
+        .await?;
+    Ok(crate::api::sign_in_cookie(&h, &key, body))
 }
 
 /// One app of the story, planned in the first transaction and launched after.
@@ -1116,4 +1350,100 @@ mod story_tests {
         let (code, _, _) = call(&f.app, "test.ts.net", &real, "/api/demo/story", json!({})).await;
         assert_eq!(code, 404);
     }
+
+    #[tokio::test]
+    async fn an_anonymous_builder_cannot_publish_or_connect_and_its_draft_moves_on_signup() {
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let host = "test.ts.net";
+        // A visitor starts a preview without an account.
+        let (code, out, cookie) = call(&f.app, host, "", "/api/try", json!({})).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["sandbox"], true, "{out}");
+        let cookie = cookie.expect("sandbox session cookie");
+        let (_, me, _) = call(&f.app, host, &cookie, "/api/state", Value::Null).await;
+        assert_eq!(me["sandbox"], true, "{me}");
+
+        // It cannot publish an app or connect an outside source.
+        let (code, refused, _) = call(
+            &f.app,
+            host,
+            &cookie,
+            "/api/apps",
+            json!({"title":"Try","html":"<p>hi</p>","selection":[],"deadline": 4102444800000i64}),
+        )
+        .await;
+        assert_eq!(code, 403, "{refused}");
+        assert_eq!(refused["code"], "ACCOUNT_REQUIRED", "{refused}");
+        assert!(refused["error"].as_str().unwrap().contains("publish"), "{refused}");
+        for path in [
+            "/api/connections",
+            "/api/oauth/google/start",
+            "/api/slack/pair",
+            "/api/crm",
+            // Writes outside the builder: outside sources, shared links and
+            // their reminder emails, agent jobs.
+            "/api/sources/openapi",
+            "/api/sources/mcp/preview",
+            "/api/runs",
+            "/api/agent-jobs",
+        ] {
+            let (code, refused, _) = call(&f.app, host, &cookie, path, json!({})).await;
+            assert_eq!(code, 403, "{path}: {refused}");
+            assert_eq!(refused["code"], "ACCOUNT_REQUIRED", "{path}: {refused}");
+        }
+
+        // It can build a draft.
+        let (code, project, _) = call(
+            &f.app,
+            host,
+            &cookie,
+            "/api/projects",
+            json!({"title": "Try draft"}),
+        )
+        .await;
+        assert_eq!(code, 200, "{project}");
+        let project_id = project["project"]["id"].as_str().unwrap().to_owned();
+
+        // Another browser signing up gets no draft.
+        let other = signup(&f.app, host, "stranger@example.test").await;
+        let (_, projects, _) = call(&f.app, host, &other, "/api/projects", Value::Null).await;
+        assert_eq!(projects["projects"].as_array().unwrap().len(), 0, "{projects}");
+
+        // The same browser signing up keeps the draft in the new account.
+        let (code, out, new_cookie) = call(
+            &f.app,
+            host,
+            &cookie,
+            "/api/signup",
+            json!({"name": "Visitor", "email": "visitor@example.test", "password": "test-password"}),
+        )
+        .await;
+        assert_eq!(code, 200, "{out}");
+        assert!(out.get("sandbox").is_none(), "{out}");
+        let new_cookie = new_cookie.expect("account session cookie");
+        let (_, projects, _) = call(&f.app, host, &new_cookie, "/api/projects", Value::Null).await;
+        let list = projects["projects"].as_array().unwrap();
+        assert!(
+            list.iter().any(|p| p["id"] == project_id && p["title"] == "Try draft"),
+            "{projects}"
+        );
+    }
+
+    #[tokio::test]
+    async fn anonymous_previews_are_rate_limited_per_address() {
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let host = "test.ts.net";
+        for n in 0..super::TRY_IP_LIMIT {
+            let (code, out, _) = call(&f.app, host, "", "/api/try", json!({})).await;
+            assert_eq!(code, 200, "try {n}: {out}");
+        }
+        let (code, out, _) = call(&f.app, host, "", "/api/try", json!({})).await;
+        assert_eq!(code, 429, "{out}");
+        assert_eq!(out["code"], "sandbox_rate_ip", "{out}");
+    }
+
 }

@@ -258,6 +258,7 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
     } else {
         None
     };
+    let made_with = brand_page && crate::brand::made_with();
     let mut response = if (site.is_some() && !crate::site::allowed_path(&path))
         || (site.is_none() && path.starts_with("/api/site/"))
     {
@@ -289,6 +290,12 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
     {
         // One role check for every Studio route; members::permitted maps them.
         refused.into_response()
+    } else if api
+        && let Some(refused) =
+            crate::demo::anonymous_gate(&db, req.headers(), req.method().as_str(), &path).await
+    {
+        // The anonymous sandbox builds drafts only: no publishing, no sources.
+        refused.into_response()
     } else {
         next.run(req).await
     };
@@ -310,7 +317,7 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         .headers()
         .get(header::CONTENT_TYPE)
         .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
-    if (site_page || (brand.is_some() && html_page)) && response.status().is_success() {
+    if (site_page || ((brand.is_some() || made_with) && html_page)) && response.status().is_success() {
         let (parts, body) = response.into_parts();
         response = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
             Ok(bytes) => {
@@ -323,6 +330,9 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
                 };
                 if let Some(brand) = &brand {
                     page = crate::brand::inject(&page, brand);
+                }
+                if made_with {
+                    page = crate::brand::inject_made_with(&page, true);
                 }
                 Response::from_parts(parts, axum::body::Body::from(page))
             }
@@ -590,6 +600,21 @@ async fn authenticate(
     // A new demo guest opens on the sample company; real accounts never do.
     let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     let sample = name.is_some() && crate::demo::wanted(host, &email);
+    let previous_owner: Option<i64> = if let Some(prev) = previous.as_ref() {
+        db.transact({
+            let prev = prev.clone();
+            move |db, _| {
+                Ok(db
+                    .query_row("SELECT owner FROM sessions WHERE digest=?1", [prev], |r| r.get(0))
+                    .optional()?)
+            }
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
     let body = db
         .transact(move |db, time| {
             let owner = if let Some(id) = id {
@@ -613,8 +638,22 @@ async fn authenticate(
                 }
                 let owner = db.last_insert_rowid();
                 crate::store::start_workspace(db, owner, time)?;
-                if sample {
+                // The anonymous sandbox is marked by the operator (or the local
+                // /api/try route) before this request; its sample stays empty.
+                if crate::demo::anonymous_env() {
+                    crate::demo::mark_anonymous(db, owner, time)?;
+                }
+                if sample && !crate::demo::anonymous_env() {
                     crate::demo::seed(db, owner, time)?;
+                }
+                // A visitor who signs up in the same browser keeps the draft
+                // they built in the anonymous sandbox. A different browser
+                // has no such session, so nothing moves.
+                if let Some(from) = previous_owner
+                    && from != owner
+                    && crate::demo::is_anonymous(db, from)?
+                {
+                    crate::projects::adopt(db, from, owner)?;
                 }
                 owner
             };
@@ -655,7 +694,12 @@ async fn logout(
 async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
     db.transact(move |db, _| {
         let a = crate::members::access(db, &h)?;
-        crate::members::personal(db, a.user, a.workspace, db::state(db, a.workspace)?).map(Json)
+        let mut state =
+            crate::members::personal(db, a.user, a.workspace, db::state(db, a.workspace)?)?;
+        if crate::demo::is_anonymous(db, a.workspace)? {
+            state["sandbox"] = json!(true);
+        }
+        Ok(Json(state))
     })
         .await
 }

@@ -157,7 +157,8 @@ const CONNECTORS: &str = r##"DATA CONNECTIONS IN APPS (the company's own Postgre
 
 "##;
 
-/// The same for every request, so Nexus can reuse it from its cache.
+/// The fixed system prompt. It comes first in every request so the shared
+/// prefix is byte-stable and Nexus can reuse it from its prompt cache.
 pub fn system() -> String {
     let others: Vec<&str> = TEMPLATE
         .iter()
@@ -169,6 +170,17 @@ pub fn system() -> String {
         others.join("\n"),
         template("src/lib/untl.ts").unwrap_or_default()
     )
+}
+
+/// The fixed system prompt plus the skills block for this request. The skills
+/// come after the fixed text, so the fixed prefix stays shared across requests
+/// and the skills block itself is stable across all calls of one build.
+pub fn system_with(skills: &str) -> String {
+    let base = system();
+    if skills.is_empty() {
+        return base;
+    }
+    format!("{base}\n{skills}\n")
 }
 
 /// How the GitHub abilities work, in every request. The state above says
@@ -314,11 +326,6 @@ pub fn request(
     if let Some(intent) = intent {
         out.push_str(&super::intent::text(intent));
         out.push('\n');
-    }
-    let skills = super::skills::render(&super::skills::pick(prompt, metadata, intent));
-    if !skills.is_empty() {
-        out.push_str(&skills);
-        out.push_str("\n\n");
     }
     out.push_str(&format!("THE REQUEST\n{prompt}"));
     out
