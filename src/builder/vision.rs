@@ -5,10 +5,7 @@
 //! round, then the step re-checks. A broken screenshot step never fails a build.
 use super::nexus::Nexus;
 use serde_json::{Value, json};
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// Review runs at most this many times per build: the first look, then the
 /// re-check after the one repair round.
@@ -56,12 +53,15 @@ pub struct Shot {
 
 /// How the preview gets rendered. Production uses the browser; tests use a
 /// stand-in so no browser or network is needed.
+#[cfg(test)]
+type FakeRender = std::sync::Arc<dyn Fn(&str) -> Result<Vec<Shot>, String> + Send + Sync>;
+
 #[derive(Clone)]
 pub enum Renderer {
     Browser,
     Off,
     #[cfg(test)]
-    Fake(Arc<dyn Fn(&str) -> Result<Vec<Shot>, String> + Send + Sync>),
+    Fake(FakeRender),
 }
 
 impl Default for Renderer {
@@ -97,14 +97,15 @@ pub async fn review(html: &str, nexus: &Nexus, deadline: Instant, renderer: &Ren
         ..Outcome::default()
     };
     let left = deadline.saturating_duration_since(Instant::now());
-    if left > Duration::from_secs(4) && !rendered.shots.is_empty() {
-        if let Some((mut seen, receipt)) = look(&rendered.shots, &issues, nexus, left.min(Duration::from_secs(45))).await {
-            outcome.receipt = Some(receipt);
-            let known: Vec<String> = issues.iter().map(|f| f.category.clone()).collect();
-            for finding in seen.drain(..) {
-                if !known.contains(&finding.category) && !issues.iter().any(|f| f.issue == finding.issue) {
-                    issues.push(finding);
-                }
+    if left > Duration::from_secs(4)
+        && !rendered.shots.is_empty()
+        && let Some((mut seen, receipt)) = look(&rendered.shots, &issues, nexus, left.min(Duration::from_secs(45))).await
+    {
+        outcome.receipt = Some(receipt);
+        let known: Vec<String> = issues.iter().map(|f| f.category.clone()).collect();
+        for finding in seen.drain(..) {
+            if !known.contains(&finding.category) && !issues.iter().any(|f| f.issue == finding.issue) {
+                issues.push(finding);
             }
         }
     }
@@ -148,16 +149,14 @@ fn structural_one(shot: &Shot) -> Vec<Finding> {
     let text_len = num(&m["textLen"]);
     let vw = num(&m["vw"]).max(1.0);
     let sw = num(&m["sw"]);
-    if let Some(list) = m["contrast"].as_array() {
-        if let Some(worst) = list.first() {
-            let ratio = num(&worst["ratio"]);
-            let text: String = worst["text"].as_str().unwrap_or("").chars().take(40).collect();
-            if !text.is_empty() && ratio > 0.0 {
-                out.push(Finding {
-                    category: "contrast".into(),
-                    issue: format!("Low contrast text \"{text}\" ({ratio:.1}:1, needs 4.5:1)"),
-                });
-            }
+    if let Some(worst) = m["contrast"].as_array().and_then(|list| list.first()) {
+        let ratio = num(&worst["ratio"]);
+        let text: String = worst["text"].as_str().unwrap_or("").chars().take(40).collect();
+        if !text.is_empty() && ratio > 0.0 {
+            out.push(Finding {
+                category: "contrast".into(),
+                issue: format!("Low contrast text \"{text}\" ({ratio:.1}:1, needs 4.5:1)"),
+            });
         }
     }
     if sw > vw + 1.0 {

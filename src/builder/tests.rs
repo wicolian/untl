@@ -599,7 +599,7 @@ async fn sighted(
     let app = Router::new().route(
         "/",
         post(move |Json(body): Json<Value>| {
-            let (stream, vision_reply) = (stream.clone(), vision_reply.clone());
+            let (stream, vision_reply) = (stream, vision_reply.clone());
             let (b_log, v_log, script) = (b_log.clone(), v_log.clone(), script.clone());
             async move {
                 if body["stream"] == json!(true) {
@@ -697,6 +697,7 @@ async fn a_broken_screenshot_step_never_fails_a_good_build() {
     )
     .await;
     assert!(ending.ok, "a broken screenshot step failed a good build: {}", ending.message);
+    assert_eq!(builder.lock().unwrap().len(), 1, "the loop finished without another model call");
     assert!(looks.lock().unwrap().is_empty(), "no vision call when the screenshot step failed");
     assert!(log.lock().unwrap().iter().all(|s| s["kind"] != "vision"), "no vision step when it never ran");
     let saved = store(&f.db, user, None, "A deals list", ending).await.unwrap();
@@ -857,7 +858,7 @@ async fn measured_issues_reach_the_builder_even_when_the_vision_call_fails() {
     .await;
     // A page that scrolls sideways with faint text; the vision endpoint answers 503.
     let mut metrics = clean_page();
-    metrics["sw"] = json!(470);
+    metrics["sw"] = json!(1500);
     metrics["contrast"] = json!([{"text": "Open", "ratio": 1.8}]);
     let renderer = sighted_shots(metrics, b"SHOT");
     let log: Arc<Mutex<Vec<Value>>> = Default::default();

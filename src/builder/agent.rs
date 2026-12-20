@@ -251,7 +251,7 @@ pub async fn run(
     let mut told_fallback = false;
     for number in 1..=max_calls {
         if cancel.load(Ordering::Relaxed) {
-            calls.extend(run.extra_calls.drain(..));
+            calls.append(&mut run.extra_calls);
             return Err(Failed { message: "Stopped.".into(), calls });
         }
         if Instant::now() + RESERVE >= deadline {
@@ -285,7 +285,7 @@ pub async fn run(
                     stop = message;
                     break;
                 }
-                calls.extend(run.extra_calls.drain(..));
+                calls.append(&mut run.extra_calls);
                 return Err(Failed { message, calls });
             }
         };
@@ -315,7 +315,7 @@ pub async fn run(
         let total = reply.calls.len();
         for (at, call) in reply.calls.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                calls.extend(run.extra_calls.drain(..));
+                calls.append(&mut run.extra_calls);
             return Err(Failed { message: "Stopped.".into(), calls });
             }
             let step = shown.get(at).copied().flatten();
@@ -323,11 +323,11 @@ pub async fn run(
             let mut text = match run.tool(call, step, cut, &job.missing, &job.prompt).await {
                 Ran::Text(text) => text,
                 Ran::Finish(arguments) => {
-                    calls.extend(run.extra_calls.drain(..));
+                    calls.append(&mut run.extra_calls);
                     return Ok(done(run.last.take(), &arguments, calls, run.builds));
                 }
                 Ran::Down(message) => {
-                    calls.extend(run.extra_calls.drain(..));
+                    calls.append(&mut run.extra_calls);
                     return Err(Failed { message, calls });
                 }
             };
@@ -355,11 +355,11 @@ pub async fn run(
                 "The app builds. The builder stopped before its final check, so try it before you share it."
             };
             let arguments = json!({"summary": summary, "needs": []});
-            calls.extend(run.extra_calls.drain(..));
+            calls.append(&mut run.extra_calls);
             Ok(done(Some(built), &arguments, calls, run.builds))
         }
         None => {
-            calls.extend(run.extra_calls.drain(..));
+            calls.append(&mut run.extra_calls);
             Err(Failed {
                 message: format!("{stop} The project does not build yet. Try again, or ask for a smaller first version."),
                 calls,

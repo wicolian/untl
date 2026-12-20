@@ -151,7 +151,7 @@ pub fn shown(rendered: &str) -> Vec<&'static str> {
 pub fn vision_digest() -> String {
     [&DESIGN, &UX, &ANTI_SLOP]
         .into_iter()
-        .map(|s| format!("### {}\n{}", s.title, s.body.trim_end()))
+        .map(|s| format!("### {}\n{}", s.title, s.digest))
         .collect::<Vec<_>>()
         .join("\n")
 }
