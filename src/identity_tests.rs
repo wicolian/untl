@@ -430,3 +430,38 @@ async fn a_merged_part_without_the_rule_field_never_fills_a_scoped_persons_recor
     let all = ok(&f.app, &a, &format!("/api/apps/{app}/tables/accounts"), Value::Null).await;
     assert_eq!(all["rows"][0]["plan"], "other company plan", "{all}");
 }
+
+#[tokio::test]
+async fn hosted_bindings_carry_match_groups_and_precedence() {
+    let f = Fixture::new();
+    let (a, a_id) = workspace(&f, "alpha").await;
+    let app = account_app(&f, &a).await;
+    seed_accounts(&f, a_id, json!([{"name": "Acme", "domain": "acme.com", "plan": null}]));
+    let crm = list(&f, &a, "HubSpot companies", json!(["id", "company", "website", "plan"]),
+        json!([{"id": "h1", "company": "Acme Inc", "website": "acme.com", "plan": "enterprise"}])).await;
+    let groups = |f: &Fixture| -> Vec<Value> {
+        let bindings = crate::store::bindings_of(&f.conn(), &app).unwrap().unwrap();
+        bindings["tables"]["accounts"]["match"]["groups"].as_array().unwrap().clone()
+    };
+    assert!(groups(&f).is_empty());
+    ok(&f.app, &a, "/api/matches/account/accept",
+        json!({"a": r("map:account", "r1"), "b": r(&format!("list:{crm}"), "h1")})).await;
+    ok(&f.app, &a, "/api/matches/account/settings",
+        json!({"precedence": {"name": format!("list:{crm}")}})).await;
+    let bindings = crate::store::bindings_of(&f.conn(), &app).unwrap().unwrap();
+    let m = &bindings["tables"]["accounts"]["match"];
+    assert_eq!(m["precedence"]["name"], format!("list:{crm}"));
+    let found = groups(&f);
+    assert_eq!(found.len(), 1, "{m}");
+    assert_eq!(found[0]["anchor"], "r1");
+    assert!(found[0]["members"].as_array().unwrap().iter()
+        .any(|m| m["source"] == format!("list:{crm}")));
+    assert_eq!(found[0]["parts"][0]["source"], format!("list:{crm}"));
+    assert_eq!(found[0]["parts"][0]["data"]["name"], "Acme Inc");
+    assert_eq!(found[0]["parts"][0]["data"]["plan"], "enterprise");
+    // Split removes the group from the pushed bindings.
+    let record = ok(&f.app, &a, "/api/matches/account", Value::Null).await["records"][0]["record"]
+        .as_str().unwrap().to_owned();
+    ok(&f.app, &a, "/api/matches/account/split", json!({"record": record})).await;
+    assert!(groups(&f).is_empty());
+}
