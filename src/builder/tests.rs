@@ -405,3 +405,12 @@ async fn a_healthy_probe_closes_the_breaker() {
     assert!(to_backup.lock().unwrap().is_empty());
     assert!(!breaker.lock().unwrap().is_open());
 }
+
+#[test]
+fn the_builder_is_told_how_to_start_a_table_with_rows() {
+    let system = prompt::system();
+    assert!(
+        system.contains("load_sample") && system.contains("start empty"),
+        "the builder prompt must say tables start empty and name load_sample for starting rows"
+    );
+}
