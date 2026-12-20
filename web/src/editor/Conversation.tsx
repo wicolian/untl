@@ -188,7 +188,12 @@ export function Conversation({
             type: "tool-call" as const,
             toolCallId: `${turn.id}:${step.id}`,
             toolName: "build_step",
-            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
+            args: {
+              kind: step.kind,
+              text: step.text,
+              detail: step.detail ?? "",
+              images: step.images ?? [],
+            },
             result: { state: step.state, ms: step.ms },
           })),
           ...(turn.meta
@@ -222,7 +227,12 @@ export function Conversation({
             type: "tool-call" as const,
             toolCallId: `progress:${step.id}`,
             toolName: "build_step",
-            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
+            args: {
+              kind: step.kind,
+              text: step.text,
+              detail: step.detail ?? "",
+              images: step.images ?? [],
+            },
             result: { state: step.state, ms: step.ms },
           })),
         ],
@@ -343,7 +353,7 @@ function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
       ? [
           {
             id: p.toolCallId,
-            args: p.args as { kind?: string; text?: string; detail?: string },
+            args: p.args as { kind?: string; text?: string; detail?: string; images?: string[] },
             result: (p.result ?? {}) as { state?: AgentStep["state"]; ms?: number },
           },
         ]
@@ -387,6 +397,7 @@ function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
                 state: s.result.state ?? "ok",
                 text: s.args.text ?? "",
                 detail: s.args.detail,
+                images: s.args.images,
                 ms: s.result.ms ?? 0,
               }))}
               ms={ms ?? (total || undefined)}

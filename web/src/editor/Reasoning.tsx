@@ -20,6 +20,7 @@ const PHASES: Record<string, string> = {
   build: "Build",
   finish: "Checks",
   review: "Review",
+  vision: "Visual",
   cite: "Sources",
   fallback: "Fallback",
 };
@@ -86,12 +87,25 @@ export function ThinkingBlock({
               {step.detail && step.kind !== "cite" && (
                 <small>{step.detail}</small>
               )}
+              <Shots images={step.images} />
             </span>
             <span className="ed-think-ms">{step.ms ? seconds(step.ms) : ""}</span>
           </li>
         ))}
       </ol>
     </details>
+  );
+}
+
+// Screenshots of the rendered app, small enough to sit under a step line.
+function Shots({ images }: { images?: string[] }) {
+  if (!images?.length) return null;
+  return (
+    <span className="ed-think-shots">
+      {images.map((src, i) => (
+        <img key={i} src={src} alt="" loading="lazy" />
+      ))}
+    </span>
   );
 }
 
@@ -135,6 +149,7 @@ export const BuildStepPart: ToolCallMessagePartComponent = (part) => {
     kind?: string;
     text?: string;
     detail?: string;
+    images?: string[];
   };
   const result = (part.result ?? {}) as { state?: string; ms?: number };
   const state = result.state ?? "ok";
@@ -147,6 +162,7 @@ export const BuildStepPart: ToolCallMessagePartComponent = (part) => {
       <span className="ed-think-text">
         {args.text}
         {args.detail && <small>{args.detail}</small>}
+        <Shots images={args.images} />
       </span>
       <span className="ed-think-ms">{result.ms ? seconds(result.ms) : ""}</span>
     </div>
