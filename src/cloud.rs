@@ -250,6 +250,7 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "requireSignIn"
                 | "rowRule"
                 | "lockedContacts"
+                | "demoStory"
         )
     });
     // The guest runtime refuses HTTP actions (501); refuse here so the owner
@@ -513,8 +514,29 @@ pub async fn viewer_session(app: &str, viewer: &crate::apps::ShareViewer) -> Out
     Err(Error::bad("Could not open this app. Try again."))
 }
 
-/// Proxy a share-link call to the hosted runtime. `bearer` is the viewer
-/// session minted by `viewer_session` for apps shared with the workspace.
+/// Mint a short-lived demo identity session on the hosted runtime for a
+/// seeded story app. The runtime checks its own demo flag and the fixed
+/// story emails, and marks the session as demo.
+pub async fn demo_session(app: &str, email: &str) -> Outcome<Value> {
+    if origin().is_none() {
+        return Err(Error::bad("The AWS runtime is offline."));
+    }
+    let reply = invoke(
+        "untl-runtime-v1",
+        json!({"op": "demo-identity", "id": app, "email": email}),
+    )
+    .await?;
+    if reply["ok"] == true {
+        return Ok(reply["result"].clone());
+    }
+    if reply["status"] == 429 {
+        return Err(Error::throttled());
+    }
+    Err(Error::missing())
+}
+
+/// Proxy a share-link call with a workspace viewer session or a verified
+/// demo session for this app.
 pub async fn proxy_as(
     db: &Database,
     key: &str,

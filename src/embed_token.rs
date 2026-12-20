@@ -914,7 +914,7 @@ async fn exchange(
     Ok(Json(issued))
 }
 
-fn bearer(h: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(h: &HeaderMap) -> Option<&str> {
     let value = h.get(header::AUTHORIZATION)?.to_str().ok()?;
     let rest = value.strip_prefix("Bearer ")?;
     let token = rest.trim();
@@ -929,6 +929,7 @@ pub fn session_viewer(
     app: &str,
     h: &HeaderMap,
     now: i64,
+    scope: Option<&str>,
 ) -> Outcome<Option<Viewer>> {
     let Some(raw) = bearer(h) else {
         return Ok(None);
@@ -942,6 +943,11 @@ pub fn session_viewer(
         )
         .optional()?;
     let Some((email, company, epoch, expires)) = row else {
+        // A demo identity session is minted only for a seeded story app in a
+        // demo workspace, is short-lived and is marked as demo.
+        if let Some(email) = crate::demo::session_email(scope, conn, app, raw, now)? {
+            return Ok(Some(Viewer::Demo(email)));
+        }
         return Err(Error::new(StatusCode::UNAUTHORIZED, ENDED, None));
     };
     let config = load(conn, app)?;

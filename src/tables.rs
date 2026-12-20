@@ -1368,7 +1368,7 @@ pub fn preflight(functions: &Functions) -> Outcome<()> {
     Err(bad(format!("A server function is not valid JavaScript: {message}")))
 }
 
-fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, message: &'static str) -> Outcome<()> {
+pub(crate) fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, message: &'static str) -> Outcome<()> {
     let window = now / 10_000;
     conn.execute(
         "DELETE FROM live_rates WHERE app=?1 AND bucket=?2 AND window<?3",
@@ -1586,6 +1586,7 @@ fn hosted_app(conn: &Connection, id: &str, user: i64) -> Outcome<bool> {
 
 async fn guest_table(
     State(db): State<Database>,
+    axum::Extension(workspace): axum::Extension<crate::api::WorkspaceScope>,
     h: HeaderMap,
     Path((token, table)): Path<(String, String)>,
 ) -> Outcome<Json<Value>> {
@@ -1593,7 +1594,7 @@ async fn guest_table(
         return Err(Error::gone());
     }
     let access = crate::apps::share_open(&db, &h, &token).await?;
-    let bearer = access.bearer().await?;
+    let bearer = access.guest_bearer(&db, &h, &workspace).await?;
     if let Some(reply) =
         crate::cloud::proxy_as(&db, &token, &format!("/tables/{table}"), None, bearer.as_deref())
             .await?
@@ -1606,7 +1607,7 @@ async fn guest_table(
         rate(conn, &data.id, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
         let viewer = match &member {
             Some(viewer) => crate::rows::Viewer::Person(viewer.email.clone()),
-            None => crate::embed_token::session_viewer(conn, &data.id, &h, now)?
+            None => crate::embed_token::session_viewer(conn, &data.id, &h, now, workspace.0.as_deref())?
                 .unwrap_or(crate::rows::Viewer::Link),
         };
         let scope = crate::rows::scope_as(conn, &data.id, viewer)?;
@@ -1618,6 +1619,7 @@ async fn guest_table(
 
 async fn guest_fn(
     State(db): State<Database>,
+    axum::Extension(workspace): axum::Extension<crate::api::WorkspaceScope>,
     h: HeaderMap,
     Path((token, name)): Path<(String, String)>,
     Json(body): Json<Value>,
@@ -1634,7 +1636,7 @@ async fn guest_fn(
         forward["confirmed"] = json!(true);
     }
     let access = crate::apps::share_open(&db, &h, &token).await?;
-    let bearer = access.bearer().await?;
+    let bearer = access.guest_bearer(&db, &h, &workspace).await?;
     if let Some(reply) = crate::cloud::proxy_as(
         &db,
         &token,
@@ -1659,7 +1661,7 @@ async fn guest_fn(
             let data = app_data(conn, &token, now)?;
             let viewer = match &member {
                 Some(viewer) => Some(crate::rows::Viewer::Person(viewer.email.clone())),
-                None => crate::embed_token::session_viewer(conn, &data.id, &h, now)?,
+                None => crate::embed_token::session_viewer(conn, &data.id, &h, now, workspace.0.as_deref())?,
             };
             let (caller, who) = match (&member, &viewer) {
                 (Some(member), _) => (
@@ -1668,6 +1670,9 @@ async fn guest_fn(
                 ),
                 (None, Some(crate::rows::Viewer::Embed { email, .. })) => {
                     (crate::actions::Caller::user(email), email.clone())
+                }
+                (None, Some(crate::rows::Viewer::Demo(email))) => {
+                    (crate::actions::Caller::demo(email), format!("Demo: {email}"))
                 }
                 _ => (crate::actions::Caller::guest(), crate::usage::LINK_VISITOR.to_owned()),
             };

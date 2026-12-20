@@ -32,7 +32,9 @@ People in the story: `ana@northwind.example` (Northwind), `ben@globex.example` (
    company** and **Different**.
 3. **An app is a temporary view on the map.** Open **Northwind: usage dashboard** from the side
    bar. As the owner you see all 10 usage rows, Northwind and Globex. The **Contract** panel on the
-   right says in plain words what the app reads, who signs in, the row rule and when it ends.
+   right says in plain words what the app reads, who signs in, the row rule and when it ends. To see
+   the page as a prospect, open the public link and choose **Continue as Ana**: she sees 6 Northwind
+   rows, and **Continue as Ben** sees 4 Globex rows.
 4. **Each person sees only their rows.** In the Contract panel choose **Change access**. Under
    **Rows** the rule reads "Each person sees rows where domain matches their email domain." Under
    **View as** type `ana@northwind.example` and choose **View as**: she sees 6 rows, all Northwind.

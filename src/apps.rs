@@ -633,6 +633,26 @@ pub async fn publish_with(
             ..
         })
     );
+    // A seeded story app carries the story marker with the deploy, so the
+    // hosted runtime can offer the sample people on its public link (the
+    // runtime still requires the demo workspace scope and the story title).
+    let story_app = if std::env::var("UNTL_WORKSPACE_SCOPE").is_ok_and(|s| s.starts_with("demo:"))
+        && let Some(project) = input.project.as_ref().filter(|p| !p.is_empty()).cloned()
+    {
+        db.transact(move |conn, _| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_versions WHERE project=?1 AND author=?2)",
+                params![project, crate::demo::STORY],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })
+        .await?
+    } else {
+        false
+    };
+    if story_app {
+        launch["demoStory"] = json!(true);
+    }
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
     } else {
@@ -657,6 +677,7 @@ pub async fn publish_with(
       if let Some(proof)=evidence{snap["verification"]=proof;}
       if input.require_sign_in { snap["requireSignIn"] = json!(true); }
       if let Some(mode) = &share_mode { snap["shareWith"] = json!(mode); }
+      if story_app { snap["demoStory"] = json!(true); }
       let mut initial=json!({});
       if let Some(plan)=access_plan {
         // No local public grant or unsliced snapshot for assigned deployments.
@@ -823,6 +844,38 @@ impl ShareAccess {
             }
             _ => Ok(None),
         }
+    }
+
+    /// Only a live session minted for this story app may cross the proxy.
+    /// Workspace membership always takes precedence over a browser bearer.
+    pub async fn guest_bearer(
+        &self,
+        db: &Database,
+        headers: &HeaderMap,
+        scope: &crate::api::WorkspaceScope,
+    ) -> Outcome<Option<String>> {
+        if self.mode.is_some() || !scope.is_demo() {
+            return self.bearer().await;
+        }
+        let Some(raw) = crate::embed_token::bearer(headers) else {
+            return Ok(None);
+        };
+        let scope = scope.clone();
+        let app = self.app.clone();
+        let raw = raw.to_owned();
+        db.transact(move |conn, now| {
+            let scope = scope.0.as_deref();
+            if crate::demo::session_email(scope, conn, &app, &raw, now)?.is_some() {
+                return Ok(Some(raw));
+            }
+            if crate::cloud::origin().is_some()
+                && crate::demo::identity_people_in(scope, conn, &app, now)?.is_some()
+            {
+                return Err(Error::signed_out());
+            }
+            Ok(None)
+        })
+        .await
     }
 }
 
@@ -1351,22 +1404,52 @@ fn local_outcome(conn: &Connection, owner: i64, id: &str, snapshot: &Value) -> O
     Ok(json!({"tables": tables, "tablesKept": tables.len(), "records": records}))
 }
 
-async fn open(State(db): State<Database>, h: HeaderMap, Path(key): Path<String>) -> Reply {
+async fn open(
+    State(db): State<Database>,
+    axum::Extension(scope): axum::Extension<crate::api::WorkspaceScope>,
+    h: HeaderMap,
+    Path(key): Path<String>,
+) -> Reply {
     let access = share_open(&db, &h, &key).await?;
-    let bearer = access.bearer().await?;
-    let mut reply = if let Some(reply) =
-        crate::cloud::proxy_as(&db, &key, "", None, bearer.as_deref()).await?
-    {
-        crate::slack_front::on_guest_open(&db, &key).await;
-        crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
+    let bearer = access.guest_bearer(&db, &h, &scope).await?;
+    let hosted = crate::cloud::proxy_as(&db, &key, "", None, bearer.as_deref()).await?;
+    // An older deployment may lack the story marker. Never offer a sign-in
+    // the deployed runtime cannot honor.
+    let offers_demo = hosted.as_ref().is_none_or(|reply| reply["demoIdentity"].is_object());
+    let mut reply = if let Some(reply) = hosted {
         reply
     } else {
         let lookup = key.clone();
-        let reply = db.transact(move |conn, _| read(conn, None, &lookup)).await?.0;
-        crate::slack_front::on_guest_open(&db, &key).await;
-        crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
-        reply
+        db.transact(move |conn, _| read(conn, None, &lookup)).await?.0
     };
+    crate::slack_front::on_guest_open(&db, &key).await;
+    crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
+
+    // Only the operator's own scope and verified session can supply these fields.
+    if let Some(object) = reply.as_object_mut() {
+        object.remove("demoIdentity");
+        object.remove("demoSignedIn");
+    }
+    if offers_demo && scope.is_demo() && access.mode.is_none() {
+        let app = access.app.clone();
+        let (people, signed_in) = db
+            .transact(move |conn, now| {
+                let scope = scope.0.as_deref();
+                let people = crate::demo::identity_people_in(scope, conn, &app, now)?;
+                let signed_in = match bearer.as_deref() {
+                    Some(raw) => crate::demo::session_email(scope, conn, &app, raw, now)?,
+                    None => None,
+                };
+                Ok((people, signed_in))
+            })
+            .await?;
+        if let Some(people) = people {
+            reply["demoIdentity"] = json!({"people": people});
+            if let Some(email) = signed_in {
+                reply["demoSignedIn"] = json!(email);
+            }
+        }
+    }
     // The signed-in viewer and the people who can open a workspace-shared app
     // travel only in this answer, after the membership check above.
     if let Some(mode) = &access.mode {

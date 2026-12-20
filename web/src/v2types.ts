@@ -194,6 +194,10 @@ export type AppRun = AppSummary &
     signInAt?: string;
     // Plain share link only: the app has a row rule, so a signed-out visitor sees no rows.
     rowsScoped?: boolean;
+    // Plain share link of a seeded story app in a demo workspace only: the
+    // sample people the link may sign in as, and who is signed in as demo.
+    demoIdentity?: { people: string[] };
+    demoSignedIn?: string;
     firstSave?: number;
     lastSave?: number;
     summary?: AppSummaryNote;

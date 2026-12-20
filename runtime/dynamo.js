@@ -1330,14 +1330,25 @@ function dynamo(TableName) {
     },
     // An entry for a call that changed nothing (refused or failed). Retries a
     // counter race; never hides the call's own error.
-    async appendActivity(entry, now) {
+    async appendActivity(entry, now, onceForMs) {
+      // Commit the rolling window with the entry so concurrent mints cannot
+      // both log an open. DynamoDB TTL cleanup may lag, so check the time too.
+      const guard = onceForMs && { Put: {
+        TableName,
+        Item: marshall({ id: 'actonce:' + digest(JSON.stringify([entry.app, entry.action, entry.caller])),
+          untilMs: now + onceForMs, purgeAt: Math.ceil((now + onceForMs) / 1000) }),
+        ConditionExpression: 'attribute_not_exists(id) OR untilMs <= :now',
+        ExpressionAttributeValues: marshall({ ':now': now }),
+      } };
       for (let attempt = 0; attempt < 3; attempt++) {
         const n = await actMeta(entry.app) + 1;
         try {
-          await transact(activityItems(entry, n, now));
+          const items = activityItems(entry, n, now);
+          if (guard) items.unshift(guard);
+          await transact(items);
           return n;
         } catch (error) {
-          if (!cancelled(error)) return 0;
+          if (!cancelled(error) || (guard && reason(error, 0))) return 0;
         }
       }
       return 0;

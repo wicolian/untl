@@ -144,7 +144,8 @@ function deployment(app, now) {
   if (app.madeWith !== undefined) check(typeof app.madeWith === 'boolean', 400, 'Invalid madeWith.');
   const madeWith = app.madeWith;
   const shareModeValue = app.shareWith === 'workspace' || app.shareWith === 'owner' ? app.shareWith : null;
-  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}), ...(shareModeValue ? { shareWith: shareModeValue } : {}) });
+  check(app.demoStory === undefined || app.demoStory === true, 400, 'Invalid demo setting.');
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}), ...(shareModeValue ? { shareWith: shareModeValue } : {}), ...(app.demoStory === true ? { demoStory: true } : {}) });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -471,6 +472,33 @@ function shareMode(app) {
     return null;
   }
 }
+// The seeded story apps whose public link offers the sample people, in demo
+// workspaces only. The demo flag comes with the workspace scope and the story
+// marker with the deploy; both must hold.
+const DEMO_STORY_TITLES = new Set(['Northwind: usage dashboard', 'Globex: approval flow']);
+const DEMO_STORY_PEOPLE = ['ana@northwind.example', 'ben@globex.example'];
+function demoStory(app) {
+  if (!app || app.demo !== true) return false;
+  try {
+    const snap = JSON.parse(app.snapshot);
+    return snap.demoStory === true && DEMO_STORY_TITLES.has(snap.title);
+  } catch {
+    return false;
+  }
+}
+
+// The public link and the private operator mint against the same app budget.
+async function mintDemoSession(app, email, now) {
+  await store.liveRate('demo_identity', app.id, 10, now, 'Please wait a moment before trying again.');
+  const token = randomBytes(32).toString('hex');
+  const digest = createHash('sha256').update(token).digest('hex');
+  const hour = 3600_000;
+  const expires = Math.min(now + hour, app.deadline);
+  await store.embedSessionPut(app.id, digest, { kind: 'demo', email, demo: true }, expires, now);
+  await store.appendActivity({ at: now, app: app.id, action: 'demo_identity', kind: 'open',
+    caller: 'Demo: ' + email, role: 'demo', text: 'Opened the app', changes: [], ok: true }, now, hour);
+  return { token, email, demo: true, expires };
+}
 
 // A share-link call is a plain link viewer unless it carries a valid embed
 // session (docs/embed-auth.md) or a workspace viewer session minted by the
@@ -490,6 +518,11 @@ async function shareViewer(app, event, now) {
       ['owner', 'builder', 'viewer'].includes(session.role), 401, 'Sign in to open this app.');
     return { email: session.email, name: typeof session.name === 'string' ? session.name : '',
       id: session.id, role: session.role, workspace: true };
+  }
+  if (session.kind === 'demo') {
+    check(!shareMode(app) && demoStory(app) && DEMO_STORY_PEOPLE.includes(session.email), 401,
+      'Your demo session has ended. Reload the app.');
+    return { email: session.email, demo: true };
   }
   check(!shareMode(app), 401, 'Sign in to open this app.');
   const config = embedToken.parseConfig(app.embedAuth);
@@ -1202,6 +1235,18 @@ async function shareAccess(app, event, now) {
       return { counts: await store.storeCounts(event.store, [...new Set(event.objects)]) };
     }
     if (event.op === 'site') return siteOp(event);
+    if (event.op === 'demo-identity') {
+      // A sample person on a seeded story app's public link, minted only by
+      // the private operator for a live demo workspace app.
+      check(hex(event.id) && typeof event.email === 'string' && DEMO_STORY_PEOPLE.includes(event.email),
+        400, 'Invalid demo person.');
+      const app = await store.read(event.id);
+      const now = clock();
+      active(app, app?.grant, now);
+      linkOpen(app);
+      check(demoStory(app) && !shareMode(app), 404, 'Not found.');
+      return mintDemoSession(app, event.email, now);
+    }
     if (event.op === 'viewer') {
       // A workspace viewer session, minted only by the private operator after
       // it verified the member's session and role for this workspace.
@@ -1439,6 +1484,16 @@ async function shareAccess(app, event, now) {
         requestBody(event, operation === 'save' ? 'state' : 'input') : null;
       return json(200, await participate(app, {member, method:operation, body}));
     }
+    // The hosted gateway routes /a/ here, including on the Studio hosts.
+    // Keep the guest page and all subsequent calls on the guest origin.
+    if (host === 'demo.untl.fyi' && method === 'GET' && /^\/a\/[0-9a-f]{64}$/.test(route)) {
+      const grant = grantKey(route.slice(3));
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      check(demoStory(app) && !shareMode(app) && !app.requireSignIn, 404, 'Route not found.');
+      active(app, grant, clock());
+      return { statusCode: 302, headers: { ...headers, location: 'https://run.untl.fyi' + route }, body: '' };
+    }
     // Only the owner frame uses the guest API on the Studio hosts: its versioned
     // writes, and reading the live records it shows.
     if (['app.untl.fyi', 'demo.untl.fyi'].includes(event.requestContext.domainName) &&
@@ -1484,6 +1539,23 @@ async function shareAccess(app, event, now) {
       }, expires, now);
       return json(200, { session, email: verified.email, company: verified.company, expires });
     }
+    const demoIdentity = /^\/api\/share\/([0-9a-f]{64})\/demo-identity$/.exec(route);
+    if (demoIdentity) {
+      check(method === 'POST', 405, 'Method not allowed.');
+      const grant = grantKey(demoIdentity[1]);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      const now = clock();
+      active(app, grant, now);
+      linkOpen(app);
+      check(demoStory(app) && !shareMode(app), 404, 'Not found.');
+      let body = {};
+      try { body = event.body ? JSON.parse(event.body) : {}; } catch { check(false, 400, 'Invalid request.'); }
+      check(object(body) && Object.keys(body).length === 1 && typeof body.email === 'string' &&
+        DEMO_STORY_PEOPLE.includes(body.email), 400, 'Choose one of the sample people.');
+      const { token: session, ...person } = await mintDemoSession(app, body.email, now);
+      return json(200, { session, ...person });
+    }
     const tableMatch = /^\/api\/share\/([0-9a-f]{64})\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
     if (tableMatch) {
       const [, token, kind, name] = tableMatch;
@@ -1505,7 +1577,9 @@ async function shareAccess(app, event, now) {
       const input = withUser(body.input, who);
       const functions = tablesLib.parseFunctions(snapshot.functions);
       const caller = object(viewer) && viewer.workspace
-        ? { role: viewer.role, email: viewer.email } : { role: 'guest', email: null };
+        ? { role: viewer.role, email: viewer.email }
+        : object(viewer) && viewer.demo ? { role: 'user', email: viewer.email }
+        : { role: 'guest', email: null };
       const output = await store.tableFn(app, schema, functions, name, input, false, clock(),
         { caller, reason: body.reason, confirmed: body.confirmed, viewer });
       return json(200, { output });
@@ -1601,7 +1675,9 @@ async function shareAccess(app, event, now) {
         ...(app.release ? { release: app.release } : {}),
         ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}),
         ...(app.voice ? { voice: true } : {}),
-        ...(viewerOut ? { viewer: viewerOut } : {}) });
+        ...(viewerOut ? { viewer: viewerOut } : {}),
+        ...(demoStory(app) ? { demoIdentity: { people: DEMO_STORY_PEOPLE } } : {}),
+        ...(object(viewer) && viewer.demo ? { demoSignedIn: viewer.email } : {}) });
     }
 
     check(action || !server, 403, 'Use an action to update this app.');

@@ -89,7 +89,7 @@ import {
   Server,
   X,
 } from "lucide-react";
-import { api, ApiError } from "./api";
+import { api, ApiError, setEmbedSession } from "./api";
 import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { AccessEditor, type AccessPlan, type ShareScope } from "./Assignments";
@@ -4636,6 +4636,12 @@ export function CustomApp({
     [updated, setUpToDate] = useState(false);
   // A workspace-shared app opened without a session: ask the person to sign in.
   const [signIn, needSignIn] = useState(false);
+  // Demo story apps on a demo workspace: the sample person sign-in on the
+  // public link. The session lives only in this page; signing out hides the
+  // block until the page is opened again.
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState("");
+  const [demoHidden, setDemoHidden] = useState(false);
   const typing = useRef(false);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -4823,6 +4829,39 @@ export function CustomApp({
     updated,
   ]);
   const token = site ? undefined : guest ? id : app?.token;
+  const demoSignIn = async (email: string) => {
+    if (demoBusy || !token) return;
+    setDemoBusy(true);
+    setDemoError("");
+    try {
+      setEmbedSession("");
+      const out = await api<{ session: string; email: string }>(
+        "/api/share/" + encodeURIComponent(token) + "/demo-identity",
+        { email },
+      );
+      setEmbedSession(out.session);
+      await load();
+    } catch (e) {
+      setEmbedSession("");
+      setDemoError(
+        (e as Error).message || "Could not sign in as the sample person.",
+      );
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+  const demoLeave = async (hide: boolean) => {
+    if (demoBusy) return;
+    setDemoBusy(true);
+    setDemoError("");
+    setEmbedSession("");
+    if (hide) setDemoHidden(true);
+    try {
+      await load();
+    } finally {
+      setDemoBusy(false);
+    }
+  };
   const voiceListen = useListen(
     app?.voice && token ? "/api/voice/" + token : "",
   );
@@ -5131,6 +5170,63 @@ export function CustomApp({
           {app.title}
         </h1>
       </div>
+      {guest &&
+        !site &&
+        !participant &&
+        token &&
+        !finished &&
+        app.demoIdentity &&
+        !demoHidden && (
+          <section className="demo-id" aria-label="Demo sign in">
+            {app.demoSignedIn ? (
+              <>
+                <p>
+                  <strong>Demo:</strong> Signed in as{" "}
+                  <strong>{app.demoSignedIn}</strong>
+                </p>
+                <div className="demo-id-actions">
+                  <button
+                    type="button"
+                    disabled={demoBusy}
+                    onClick={() => void demoLeave(false)}
+                  >
+                    Switch
+                  </button>
+                  <button
+                    type="button"
+                    disabled={demoBusy}
+                    onClick={() => void demoLeave(true)}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>
+                  <strong>Demo:</strong> sign in as a sample person
+                </p>
+                <div className="demo-id-actions">
+                  {app.demoIdentity.people.map((email) => (
+                    <button
+                      key={email}
+                      type="button"
+                      disabled={demoBusy}
+                      onClick={() => void demoSignIn(email)}
+                    >
+                      Continue as {email}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {demoError && (
+              <p className="demo-id-error" role="alert">
+                {demoError}
+              </p>
+            )}
+          </section>
+        )}
       {guest && !site && !participant && app.signInAt && <ConnectSignInNote at={app.signInAt} />}
       <div className={"studio-line" + (guest ? " is-guest" : "")}>
         {!guest && (
