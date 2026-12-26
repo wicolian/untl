@@ -1187,6 +1187,13 @@ dialog::backdrop {
   color: var(--quiet);
   text-wrap: pretty;
 }
+.intro-win {
+  grid-column: 1 / -1;
+  justify-self: start;
+  align-self: flex-start;
+  margin-block: -12px;
+  color: var(--quiet);
+}
 .intro strong {
   color: var(--ink);
   font-weight: 500;
