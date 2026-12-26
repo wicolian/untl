@@ -2,7 +2,7 @@ import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { CtaLink } from "@/components/client";
 import { ArrowRight, ArrowUpRight } from "@/components/icons";
 import { Story } from "@/components/landing/story";
-import { DEMO, REPO } from "@/lib/links";
+import { DEMO, REPO, WIN } from "@/lib/links";
 
 const examples = [
   {
@@ -31,6 +31,9 @@ export default function Home() {
       <SiteHeader />
       <main id="top" className="container-1200">
         <section className="intro">
+          <CtaLink cta="winner_page" href={WIN} className="text-link intro-win">
+            2nd place, Startup track, Fireworks Buildathon <ArrowUpRight />
+          </CtaLink>
           <h1>
             Permanent map.
             <br />
